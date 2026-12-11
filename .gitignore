@@ -1,0 +1,22 @@
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Secrets & credentials (NEVER commit these)
+.env
+*.json
+secrets/
+
+# Logs & temporary files
+*.log
+app.log
+
+# IDE & OS clutter
+.idea/
+.vscode/
+.DS_Store

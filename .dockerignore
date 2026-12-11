@@ -1,0 +1,29 @@
+# Virtual environments (huge and breaks container paths)
+.venv/
+venv/
+env/
+
+# Secrets & local config (never bake into an image)
+.env
+*.json
+secrets/
+
+# Python cache & temporary files
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# IDE & OS clutter
+.idea/
+.vscode/
+.DS_Store
+
+# Version control & Docker files
+.git/
+.gitignore
+Dockerfile
+docker-compose.yaml
+compose.yaml
+.dockerignore
+README.md
