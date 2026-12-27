@@ -1,12 +1,14 @@
 services:
+
   sheet:
     build:
       context: .
       dockerfile: Dockerfile
     image: google-sheet:first
     environment:
-      api_key: ${API_KEY}
-      sheet_id: ${SHEET_ID}
+      API_KEY: ${API_KEY:?Set API_KEY in .env}
+      SHEET_ID: ${SHEET_ID:?Set SHEET_ID in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:?Set GROQ_API_KEY in .env}
     volumes:
       - type: bind
         source: ./service-account.json
@@ -14,29 +16,37 @@ services:
         read_only: true
 
   n8n:
-    image: docker.n8n.io/n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:3.8.0
     restart: unless-stopped
     ports:
-      - "5678:5678"
+      - "127.0.0.1:5678:5678"
     environment:
       - GENERIC_TIMEZONE=America/Toronto
       - TZ=America/Toronto
       - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
       - N8N_RUNNERS_MODE=external
       - N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0
-      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN}
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN:?Set N8N_RUNNERS_AUTH_TOKEN in .env}
       - N8N_NATIVE_PYTHON_RUNNER=true
     volumes:
       - n8n_data:/home/node/.n8n
+    healthcheck:
+      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:5678/healthz/readiness', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
 
   task-runners:
-    image: n8nio/runners:latest
+    image: n8nio/runners:3.8.0
     restart: unless-stopped
     environment:
       - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679
-      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN}
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN:?Set N8N_RUNNERS_AUTH_TOKEN in .env}
     depends_on:
-      - n8n
+      n8n:
+        condition: service_healthy
 
 volumes:
   n8n_data:

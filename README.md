@@ -1,87 +1,115 @@
-# Automated REST API to Google Sheets Pipeline (Python + Polars vs. n8n)
+# OMDb to Google Sheets Movie Pipeline
 
-An automated data integration project that extracts paginated movie data from the **OMDb REST API**, cleans and deduplicates the records, and syncs them into **Google Sheets**—implemented in **two interchangeable versions** inside a containerized **Docker Compose** stack:
+This project fetches movie search results from the [OMDb API](https://www.omdbapi.com/), cleans them with Polars, and updates a Google Sheet. Running `main.py` then launches a command-line assistant that reads the sheet, uses Groq to translate a question into supported filters, applies those filters locally with Polars, and asks Groq to phrase an answer from the matching records. You can also run `groq_agent.py` on its own to query the existing sheet.
 
-1. **Code-First Pipeline (`Python` + `httpx` + `Polars` + `gspread`):** High-speed vectorized data transformation with exponential backoff retry logic.
-2. **Low-Code Workflow (`n8n` + External Python Task Runner):** Visual scheduled workflow with dynamic pagination, request batching, and automated **Gmail error alerts**.
+The Python code accesses Google Sheets; Groq does not connect to the sheet directly. For regular answers, at most 20 matching rows are sent to Groq to keep prompts bounded. Count questions use the exact filtered count instead of sending rows. The sheet currently contains `Title`, `Year`, `imdbID`, `Type`, and `Poster`, so it cannot answer questions about fields such as rating, genre, plot, or runtime.
 
----
+## Components
 
-## Architecture
+### ETL (`main.py`)
 
-### Version 1: Python + Polars Pipeline (`main.py`)
+`main.py` searches OMDb (default term `Love`, movie type, up to 5 pages), removes records without an IMDb ID, deduplicates by `imdbID`, extracts a four-digit year, removes `N/A` posters, sorts newest year first, then clears and rewrites the first worksheet. Clearing and writing are separate requests, so a failed write after the clear can leave the sheet empty. HTTP and Google Sheets API errors are retried up to three times with exponential backoff and jitter.
 
-    OMDb REST API (Paginated JSON) → httpx (Pooled Client) → Polars (Clean & Deduplicate) → gspread (Bulk Update) → Google Sheets
+### Sheet assistant (`groq_agent.py`)
 
-### Version 2: n8n Workflow (`n8n` + `task-runners`)
+The assistant reads the current worksheet each time it runs. Supported filters are an explicitly mentioned title, an inclusive year range, exact IMDb ID, type, and poster availability. Python validates the filter response and Polars performs the search. Groq receives a bounded set of matching rows to compose the answer; do not send confidential sheet data unless you are comfortable sharing it with the Groq API.
 
-    Schedule Trigger → Python Code Node (Page Generator) → HTTP Request (Batched) → IF & Split Out → Google Sheets (Upsert) → Gmail Notification
-                                                                                                     ↳ Error Workflow → Gmail Alert
+### Optional n8n services
 
----
+`docker-compose.yaml` defines n8n and its external task-runner service. This repository does **not** include an exported or preconfigured n8n workflow; create and configure one in the n8n UI if you want to use these services.
 
-## Key Engineering Features
+## Project files
 
-- **Dynamic API Pagination:** Fetches multi-page REST API results cleanly (`page=1..N`) and stops early if the API signals end-of-results (`Response: False`).
-- **Vectorized Cleaning with Polars:** Drops null IDs, deduplicates records by `imdbID`, regex-extracts 4-digit release years (`\d{4}`), filters missing posters, and sorts descending.
-- **Resilience & Rate-Limit Protection:** Implements **exponential backoff with random jitter** (`min(2**attempt, 32) + jitter`) across both `httpx` network errors and Google Sheets `APIError` quotas.
-- **Container Security & Isolation:**
-  - Runs the Python service as a **non-root user** (`user:appgroup`) with `PYTHONUNBUFFERED=1` for real-time console logs.
-  - Mounts `service-account.json` **read-only (`:ro`)** at runtime and excludes secrets via `.dockerignore` and `.gitignore`.
-  - Runs **n8n** with isolated **external task runners** (`n8nio/runners`).
+| File | Purpose |
+| --- | --- |
+| `main.py` | OMDb extraction, Polars cleanup, and Google Sheets update |
+| `groq_agent.py` | Interactive question/filter/answer flow over Google Sheets records |
+| `test_main.py` | Tests for the ETL behavior |
+| `test_groq_agent.py` | Tests for supported filters, bounded answer context, and invalid/configuration cases |
+| `requirements.txt` | Runtime libraries and development/test tools |
+| `Dockerfile` | Python 3.14 image; runs `test_main.py` before the ETL |
+| `docker-compose.yaml` | ETL, n8n, and external task-runner service definitions |
+| `.github/workflows/tests.yml` | CI lint and test workflow |
 
----
+## Requirements and credentials
 
-## Project Structure
+- Python 3.14 (or Docker with Docker Compose)
+- An [OMDb API key](https://www.omdbapi.com/)
+- A Google Cloud service-account JSON file named `service-account.json`, with the Google Sheets API enabled and the service-account email given Editor access to the target spreadsheet
+- A Groq API key to use `groq_agent.py`
 
-    ├── main.py                  # Python + Polars + gspread sync pipeline
-    ├── requirements.txt         # Python dependencies (httpx, polars, gspread)
-    ├── Dockerfile               # Hardened non-root Python 3.14 image
-    ├── docker-compose.yaml      # Multi-container stack (sheet + n8n + task-runners)
-    ├── .dockerignore            # Excludes secrets, venv, and host files from image
-    ├── .gitignore               # Prevents credentials and caches from entering Git
-    └── README.md                # Project documentation
+Keep `service-account.json`, API keys, and `.env` out of source control. The repository ignores JSON credentials and `.env`; rotate any credential that has been exposed.
 
----
+## Run locally
 
-## Getting Started (Docker Compose)
+Create an environment and install dependencies:
 
-### 1. Prerequisites
-- Docker & Docker Compose installed
-- An [OMDb API key](https://omdbapi.com)
-- A Google Cloud **Service Account** JSON key (`service-account.json`) with **Google Sheets API** enabled and Editor access shared to your target spreadsheet
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
-### 2. Configure Environment Variables
-Create a `.env` file in the project root:
+Put `service-account.json` in the project root and export the credentials using the exact environment-variable names the code reads:
 
-    API_KEY=your_omdb_api_key
-    SHEET_ID=your_google_sheet_id
-    N8N_RUNNERS_AUTH_TOKEN=your_secure_random_token
+```bash
+export API_KEY="your_omdb_api_key"
+export SHEET_ID="your_google_sheet_id"
+export GROQ_API_KEY="your_groq_api_key"
+python main.py
+```
 
-Place your Google Cloud credentials file in the root directory as `service-account.json`.
+`main.py` runs the ETL and then launches the interactive Groq assistant, so all three variables are needed. The worksheet is cleared and rewritten after a successful OMDb fetch; see the failure caveat above.
 
-### 3. Run the Python Pipeline
-Build and execute the containerized Python + Polars sync:
+To ask questions about the sheet, also provide your Groq key:
 
-    docker compose up --build sheet
+```bash
+export GROQ_API_KEY="your_groq_api_key"
+# Optional; defaults to openai/gpt-oss-120b
+export GROQ_MODEL="your_groq_model"
+python groq_agent.py
+```
 
-Example console output:
+## Run with Docker Compose
 
-    2026-12-10 22:15:01 - INFO - Page 1 fetched
-    2026-12-10 22:15:02 - INFO - Page 2 fetched
-    ...
-    2026-12-10 22:15:04 - INFO - Fetched 50 -> Cleaned 46 rows
-    2026-12-10 22:15:05 - INFO - Google Sheet updated successfully
+Create a root `.env` file for Compose interpolation:
 
-### 4. Run the n8n Visual Workflow
-Start n8n and the external Python task runner:
+```dotenv
+API_KEY=your_omdb_api_key
+SHEET_ID=your_google_sheet_id
+GROQ_API_KEY=your_groq_api_key
+N8N_RUNNERS_AUTH_TOKEN=use_a_long_random_secret
+```
 
-    docker compose up -d n8n task-runners
+Compose passes `API_KEY`, `SHEET_ID`, and `GROQ_API_KEY` under the exact names expected by the Python code. The runner token is required by the Compose configuration even when starting only the `sheet` service. Keep the service-account file at `./service-account.json`; Compose mounts it read-only at runtime. If the non-root container cannot read the file, adjust its ownership/permissions for the container user (UID/GID `1000:1000`) without making the credential world-readable.
 
-Open **`http://localhost:5678`** in your browser to inspect, test, or schedule the workflow.
+Build and run the container interactively:
 
----
+```bash
+docker compose run --build --rm -it sheet
+```
 
-## Author
+The image runs `python -m pytest -q test_main.py` before starting `main.py`. Since `main.py` prompts for a question after syncing, do not start `sheet` with `docker compose up` as a background service; it needs a terminal for input. For unattended scheduling, keep ETL and the interactive assistant as separate commands/services rather than relying on stdin. To start the optional n8n services, use:
 
-**Samson** — Data Engineering & Workflow Automation (`Python • SQL • Polars • n8n • Docker • AWS • Snowflake • dbt`)
+```bash
+docker compose up -d n8n task-runners
+```
+
+Then open `http://localhost:5678`. No workflow is supplied by this repository. The `sheet` service receives `GROQ_API_KEY` from `.env`, so the assistant can run as part of `main.py`.
+
+```bash
+docker compose run --rm sheet python groq_agent.py
+```
+
+## Checks
+
+Run the same lint and test checks used by CI:
+
+```bash
+ruff check .
+python -m pytest
+```
+
+## License
+
+This project is distributed under the MIT License; see `LICENCE`.
