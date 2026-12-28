@@ -4,6 +4,13 @@ This project fetches movie search results from the [OMDb API](https://www.omdbap
 
 The Python code accesses Google Sheets; Groq does not connect to the sheet directly. For regular answers, at most 20 matching rows are sent to Groq to keep prompts bounded. Count questions use the exact filtered count instead of sending rows. The sheet currently contains `Title`, `Year`, `imdbID`, `Type`, and `Poster`, so it cannot answer questions about fields such as rating, genre, plot, or runtime.
 
+
+## Demo
+
+![Google Sheet updated by the pipeline](assets/sheet-result.png)
+
+![AI agent answering questions about the sheet](assets/agent-demo.png)
+
 ## Components
 
 ### ETL (`main.py`)
