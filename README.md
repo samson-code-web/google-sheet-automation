@@ -23,6 +23,8 @@ The assistant reads the current worksheet each time it runs. Supported filters a
 
 ### Optional n8n services
 
+![Google Sheet updated by the pipeline](assets/n8n-version.png)
+
 `docker-compose.yaml` defines n8n and its external task-runner service. This repository does **not** include an exported or preconfigured n8n workflow; create and configure one in the n8n UI if you want to use these services.
 
 ## Project files
